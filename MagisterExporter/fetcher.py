@@ -212,14 +212,14 @@ def fetch_magister_data(base_url: str, endpoint: str, bearer_token: str) -> dict
         return None
 
 
-def get_calendar(base_url: str, user_id: str, bearer_token: str, days_to_fetch: int) -> list[Lesson]:
+def get_calendar(base_url: str, user_id: str, bearer_token: str, begin_date: datetime, end_date: datetime) -> list[Lesson]:
     """ Fetch the calendar for user and return it as a list of Lesson classes. """
     # Generate timestamps for api endpoint
-    current_date = datetime.now().strftime("%Y-%m-%d")
-    end_date = (datetime.now() + timedelta(days=days_to_fetch)).strftime("%Y-%m-%d")
+    begin_date_str = begin_date.strftime("%Y-%m-%d")
+    end_date_str = end_date.strftime("%Y-%m-%d")
 
     # Generate endpoint using timestamps and user_id
-    endpoint = f"api/personen/{user_id}/afspraken?status=1&tot={end_date}&van={current_date}"
+    endpoint = f"api/personen/{user_id}/afspraken?status=1&tot={end_date_str}&van={begin_date_str}"
 
     calendar_raw = fetch_magister_data(base_url, endpoint, bearer_token)
 
@@ -257,7 +257,7 @@ def get_grades(base_url: str, user_id: str, bearer_token: str) -> list[Grade]:
 
 def get_homework(base_url: str, user_id: str, bearer_token: str, days_to_fetch: int) -> list[Assignment]:
     """Fetch all homework assignments from students calendar and return them as a list of Assignment classes"""
-    calendar: list[Lesson] = get_calendar(base_url, user_id, bearer_token, days_to_fetch)
+    calendar: list[Lesson] = get_calendar(base_url, user_id, bearer_token, datetime.now(), datetime.now() + timedelta(days=days_to_fetch))
     homework: list[Assignment] = []
 
     if calendar:
@@ -271,7 +271,7 @@ def get_homework(base_url: str, user_id: str, bearer_token: str, days_to_fetch: 
 
 def get_exams(base_url: str, user_id: str, bearer_token: str, days_to_fetch: int):
     """ Fetch all tests and exams from students calendar and return them as a list of Lesson classes. lesson.info_type is 2 for proefwerk, 3 for tentamen and 4 for S.O. """
-    calendar: list[Lesson] = get_calendar(base_url, user_id, bearer_token, days_to_fetch)
+    calendar: list[Lesson] = get_calendar(base_url, user_id, bearer_token, datetime.now(), datetime.now() + timedelta(days=days_to_fetch))
 
     exams: list[Lesson] = []
 
