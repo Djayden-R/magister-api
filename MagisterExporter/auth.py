@@ -1,7 +1,7 @@
 import asyncio
 from playwright.async_api import async_playwright, Page
 import logging
-from num2words import num2words
+from num2words import num2words  # pyright: ignore[reportMissingTypeStubs, reportUnknownVariableType]
 
 logger = logging.getLogger(__name__)
 
@@ -9,14 +9,66 @@ NO_PASSWORD_ERRORS = ["Please enter your password", "Voer uw wachtwoord in"]
 WRONG_PASSWORD_ERRORS = ["Uw account of wachtwoord is onjuist", "Your account or password is incorrect"]
 
 
-async def fill_username(page: Page, username: str):
+class UnknownError(Exception):
+    """Raise when you have no idea what happend"""
+    pass
+
+
+class IncorrectUsername(Exception):
+    """Raise when username is not correct"""
+    pass
+
+
+class IncorrectPassword(Exception):
+    """Raise when code has retried the max amount of times"""
+    pass
+
+
+class FetchingError(Exception):
+    """Raise when program is unable to fetch a header from a request"""
+    pass
+
+
+async def fill_username(page: Page, username: str, timeout: int = 30):
     await page.locator("#username").fill(username)
     await page.locator("#username_submit").click()
     logger.info("Submitted username")
 
+    username_error = page.locator("#sl-form-field-error-1")
 
-async def fill_password(page: Page, password: str, retries: int = 3):
-    """ Fill in password and check if it is correct. Returns True if password is correct, False otherwise. Automatically retries three times if password is incorrect. """
+    # Wait until either the error shows or the page redirects to kmsi prompt
+    await page.wait_for_load_state("load")
+
+    # Check for both a password error and the kmsi (keep me signed in) prompt
+    checks = [
+        asyncio.create_task(page.wait_for_url("https://login.microsoftonline.com/**", timeout=0)),
+        asyncio.create_task(username_error.wait_for(state='visible', timeout=0))
+    ]
+
+    finished, pending = await asyncio.wait(checks, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+
+    # Stop checking for the last element
+    for task in pending:
+        task.cancel()
+
+    # Check which element was found on the page
+    if finished:
+        # The task that finished first is the element that was found
+        finished_task = finished.pop()
+        redirected_to_microsoft = finished_task == checks[0]
+        username_error_visible = finished_task == checks[1]
+        if redirected_to_microsoft:
+            logging.debug("Redirected to Microsoft login portal")
+            return True
+        elif username_error_visible:
+            logger.warning("Username is incorrect")
+            raise IncorrectUsername("Username is not correct")
+        else:
+            raise TimeoutError(f"Timeout of {timeout} seconds exceeded")
+
+
+async def fill_password(page: Page, password: str, retries: int = 3, timeout: int = 30):
+    """Fill in password and check if it is correct. Returns True if password is correct, False otherwise. Automatically retries three times if password is incorrect."""
     # Definition of all relevant page elements
     password_field = page.locator("[name='passwd']")
     kmsi_checkbox = page.locator("#KmsiCheckboxField")
@@ -46,7 +98,7 @@ async def fill_password(page: Page, password: str, retries: int = 3):
             asyncio.create_task(password_error.wait_for(state='visible', timeout=0))
         ]
 
-        finished, pending = await asyncio.wait(checks, timeout=30, return_when=asyncio.FIRST_COMPLETED)
+        finished, pending = await asyncio.wait(checks, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
 
         # Stop checking for the last element
         for task in pending:
@@ -67,23 +119,25 @@ async def fill_password(page: Page, password: str, retries: int = 3):
             # Password is incorrect
             elif password_error_visible:
                 # Get error text from page
-                error_text = await password_error.inner_text()
-                try_str = num2words(i, to="ordinal").capitalize()
+                error_text: str = await password_error.inner_text()
+                try_str: str = num2words(i, to="ordinal").capitalize()
+
+                log_type = logger.warning if i == retries else logger.debug
 
                 # Log type of error
                 if any(keyword in error_text for keyword in NO_PASSWORD_ERRORS):
-                    logger.debug(f"{try_str} try has failed; no password was entered")
+                    log_type(f"{try_str} try has failed; no password was entered")
                 elif any(keyword in error_text for keyword in WRONG_PASSWORD_ERRORS):
-                    logger.debug(f"{try_str} try has failed; password is wrong or wasn't entered correctly")
+                    log_type(f"{try_str} try has failed; password is wrong or wasn't entered correctly")
                 else:
-                    logger.warning(f"Unknown error occured when filling in password: {error_text}")
+                    log_type(f"Unknown error occured when filling in password: {error_text}")
         else:
-            logger.warning("Timeout after 30 seconds while checking if password is correct")
-    return False
+            raise TimeoutError(f"Timeout after {timeout} seconds while checking for kmsi prompt or password error")
+    raise IncorrectPassword(f"Retried filling password {retries} times")
 
 
-async def fetch_magister_token(base_url: str, username: str, password: str, headless: bool = True):
-    """ Login to Magister and fetch user token and user id. Returns a tuple of (user_token, user_id) """
+async def fetch_magister_token(base_url: str, username: str, password: str, headless: bool = True) -> tuple[str, int]:
+    """Login to Magister and fetch user token and user id. Returns a tuple of (user_token, user_id)"""
     async with async_playwright() as playwright:
         # Start browser
         logging.info("Starting Playwright...")
@@ -97,9 +151,6 @@ async def fetch_magister_token(base_url: str, username: str, password: str, head
         # Fill in credentials
         await fill_username(page, username)
 
-        await page.wait_for_url("https://login.microsoftonline.com/**")
-        logging.debug("Redirected to Microsoft login portal")
-
         if not await fill_password(page, password):
             raise ValueError("Unable to fill password")
 
@@ -107,7 +158,7 @@ async def fetch_magister_token(base_url: str, username: str, password: str, head
         await page.locator("#idSIButton9").click()
 
         # Wait until student request is found
-        async with page.expect_response("**.magister.net/api/account*", timeout=30000) as response_info:
+        async with page.expect_response("**.magister.net/api/account*", timeout=30_000) as response_info:
             response = await response_info.value
             body = await response.json()
             headers = await response.request.all_headers()
@@ -119,5 +170,8 @@ async def fetch_magister_token(base_url: str, username: str, password: str, head
             user_id = student_info.get("Id", None)
         else:
             user_id = None
+
+        if not user_token or not user_id:
+            raise FetchingError(f"Unable to fetch {'token' if not user_token else 'user id'}")
 
         return user_token, user_id
