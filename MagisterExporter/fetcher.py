@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 import logging
 from dataclasses import dataclass
 from typing import Any, Optional
+from .exceptions import ExpiredCredentials
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,7 @@ class Lesson:
     start_period: Optional[int]  # Starting period of lesson, so 1 (first period), 2 (second period) etc.
     end_period: Optional[int]  # Same thing, but end period
     description: Optional[str]  # The description of the lesson provided by the teachers (may be homework, exams or other information)
-    info_type: int  # Type of information provided by the teachers (1 = homework, 2 = proefwerk, 3 = tentamen, 4 = S.O.)
+    info_type: int  # Type of information provided by the teachers (1 = homework, 2 = proefwerk, 3 = tentamen, 4 = S.O., 13 = regular lesson)
     homework_done: bool  # Whether homework has been marked as done in Magister
     whole_day: bool  # Whether it is a whole day event
     name: str  # String containing subject, teacher, and class info, eg: na - nagl - a6.na1 (subject - teacher - class)
@@ -205,14 +206,12 @@ def fetch_magister_data(base_url: str, endpoint: str, bearer_token: str) -> dict
     """ Fetch data from Magister using bearer token and return the JSON response as a dictionary. """
     r = fetch_magister_url(base_url, endpoint, bearer_token)
 
-    if r.ok:
-        data = json.loads(r.text)
-        return data
-    else:
-        return None
+    if r.status_code in [400, 403]:
+        raise ExpiredCredentials
+    return json.loads(r.text)
 
 
-def get_calendar(base_url: str, user_id: str, bearer_token: str, begin_date: datetime, end_date: datetime) -> list[Lesson]:
+def get_calendar(base_url: str, user_id: int, bearer_token: str, begin_date: datetime, end_date: datetime) -> list[Lesson]:
     """ Fetch the calendar for user and return it as a list of Lesson classes. """
     # Generate timestamps for api endpoint
     begin_date_str = begin_date.strftime("%Y-%m-%d")
@@ -236,7 +235,7 @@ def get_calendar(base_url: str, user_id: str, bearer_token: str, begin_date: dat
     return calendar
 
 
-def get_grades(base_url: str, user_id: str, bearer_token: str) -> list[Grade]:
+def get_grades(base_url: str, user_id: int, bearer_token: str) -> list[Grade]:
     """ Fetch all grades for user and return them as a list of Grade classes. """
     # Generate endpoint using user_id
     endpoint = f"api/personen/{user_id}/cijfers/laatste?top=9999&skip=0"
@@ -255,7 +254,7 @@ def get_grades(base_url: str, user_id: str, bearer_token: str) -> list[Grade]:
     return grades
 
 
-def get_homework(base_url: str, user_id: str, bearer_token: str, days_to_fetch: int) -> list[Assignment]:
+def get_homework(base_url: str, user_id: int, bearer_token: str, days_to_fetch: int) -> list[Assignment]:
     """Fetch all homework assignments from students calendar and return them as a list of Assignment classes"""
     calendar: list[Lesson] = get_calendar(base_url, user_id, bearer_token, datetime.now(), datetime.now() + timedelta(days=days_to_fetch))
     homework: list[Assignment] = []
@@ -269,7 +268,7 @@ def get_homework(base_url: str, user_id: str, bearer_token: str, days_to_fetch: 
     return homework
 
 
-def get_exams(base_url: str, user_id: str, bearer_token: str, days_to_fetch: int):
+def get_exams(base_url: str, user_id: int, bearer_token: str, days_to_fetch: int):
     """ Fetch all tests and exams from students calendar and return them as a list of Lesson classes. lesson.info_type is 2 for proefwerk, 3 for tentamen and 4 for S.O. """
     calendar: list[Lesson] = get_calendar(base_url, user_id, bearer_token, datetime.now(), datetime.now() + timedelta(days=days_to_fetch))
 
@@ -294,9 +293,20 @@ def get_student_info(base_url: str, bearer_token: str) -> Student | None:
     return None
 
 
-def get_profile_picture(base_url: str, user_id: str, bearer_token: str) -> requests.Response:
+def get_profile_picture(base_url: str, user_id: int, bearer_token: str) -> requests.Response:
     endpoint = f"/api/leerlingen/{user_id}/foto?redirect_type=body"
 
     r = fetch_magister_url(base_url, endpoint, bearer_token)
 
     return r
+
+
+def test_token(base_url: str, bearer_token: str) -> bool:
+    endpoint = "/api/account"
+
+    request = fetch_magister_url(base_url, endpoint, bearer_token)
+
+    if request.ok:
+        return True
+    else:
+        return False
