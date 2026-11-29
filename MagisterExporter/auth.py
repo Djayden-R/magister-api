@@ -2,31 +2,12 @@ import asyncio
 from playwright.async_api import async_playwright, Page
 import logging
 from num2words import num2words  # pyright: ignore[reportMissingTypeStubs, reportUnknownVariableType]
+from .exceptions import IncorrectUsername, IncorrectPassword, FetchingError
 
 logger = logging.getLogger(__name__)
 
 NO_PASSWORD_ERRORS = ["Please enter your password", "Voer uw wachtwoord in"]
 WRONG_PASSWORD_ERRORS = ["Uw account of wachtwoord is onjuist", "Your account or password is incorrect"]
-
-
-class UnknownError(Exception):
-    """Raise when you have no idea what happend"""
-    pass
-
-
-class IncorrectUsername(Exception):
-    """Raise when username is not correct"""
-    pass
-
-
-class IncorrectPassword(Exception):
-    """Raise when code has retried the max amount of times"""
-    pass
-
-
-class FetchingError(Exception):
-    """Raise when program is unable to fetch a header from a request"""
-    pass
 
 
 async def fill_username(page: Page, username: str, timeout: int = 30):
