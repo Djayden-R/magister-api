@@ -10,15 +10,6 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass
-class Assignment:
-    id: int
-    subjects: list[str]
-    content: str
-    done: bool
-    lesson: Lesson
-
-
-@dataclass
 class Lesson:
     id: int  # A unique identifier for the lesson
     start: datetime
@@ -82,6 +73,15 @@ class Lesson:
             [teacher.get("Naam", None) for teacher in raw_teachers],  # pyright: ignore[reportArgumentType]
             api_input
         )
+
+
+@dataclass
+class Assignment:
+    id: int
+    subjects: list[str]
+    content: str
+    done: bool
+    lesson: Lesson
 
 
 @dataclass
