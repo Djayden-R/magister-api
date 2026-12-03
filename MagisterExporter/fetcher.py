@@ -206,7 +206,7 @@ def fetch_magister_data(base_url: str, endpoint: str, bearer_token: str) -> dict
     """ Fetch data from Magister using bearer token and return the JSON response as a dictionary. """
     r = fetch_magister_url(base_url, endpoint, bearer_token)
 
-    if r.status_code in [400, 403]:
+    if r.status_code in [400, 401, 403]:
         raise ExpiredCredentials
     return json.loads(r.text)
 
@@ -254,7 +254,7 @@ def get_grades(base_url: str, user_id: int, bearer_token: str) -> list[Grade]:
     return grades
 
 
-def get_homework(base_url: str, user_id: int, bearer_token: str, days_to_fetch: int) -> list[Assignment]:
+def get_all_homework(base_url: str, user_id: int, bearer_token: str, days_to_fetch: int) -> list[Assignment]:
     """Fetch all homework assignments from students calendar and return them as a list of Assignment classes"""
     calendar: list[Lesson] = get_calendar(base_url, user_id, bearer_token, datetime.now(), datetime.now() + timedelta(days=days_to_fetch))
     homework: list[Assignment] = []
@@ -310,3 +310,14 @@ def test_token(base_url: str, bearer_token: str) -> bool:
         return True
     else:
         return False
+
+
+def get_lesson(base_url: str, user_id: int, bearer_token: str, lesson_id: int) -> Lesson | None:
+    """ Fetch a single lesson by its id and return the Lesson class. """
+    endpoint = f"api/personen/{user_id}/afspraken/{lesson_id}"
+
+    lesson_raw = fetch_magister_data(base_url, endpoint, bearer_token)
+
+    if lesson_raw:
+        return Lesson.from_api_input(lesson_raw)
+    return None
